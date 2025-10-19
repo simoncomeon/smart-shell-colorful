@@ -20,6 +20,7 @@ class Colors:
     BRIGHT_MAGENTA = '\033[95m'
     BRIGHT_GREEN = '\033[92m'
     BRIGHT_WHITE = "\033[97m"
+    BRIGHT_RED = '\033[91m'
     BRIGHT_YELLOW = '\033[93m'
     BRIGHT_CYAN = '\033[96m'
     BRIGHT_BLUE = '\033[94m'
@@ -49,7 +50,7 @@ def save_history():
 COMMANDS = [
     "help", "exit", "clear", "ollama", "run", "read", "edit", "save",
     "git", "docker", "build", "compose", "push", "pull", "status", "logs",
-    "ls", "cd", "cat"
+    "ls", "cd", "cat", "edit"
 ]
 
 def completer(text, state):
@@ -83,6 +84,69 @@ def run_shell_command(command):
             colored_print(f"⚠️ Command exited with code {result.returncode}", Colors.YELLOW)
     except Exception as e:
         colored_print(f"❌ Command failed: {e}", Colors.RED)
+
+def edit_file_with_ollama(filename, prompt):
+    """Edit a file using Ollama AI with a specific prompt"""
+    if not os.path.exists(filename):
+        colored_print(f"❌ File '{filename}' not found.", Colors.RED)
+        return
+
+    try:
+        # Read current file content
+        with open(filename, 'r', encoding='utf-8') as file:
+            current_content = file.read()
+    except Exception as e:
+        colored_print(f"❌ Error reading file '{filename}': {e}", Colors.RED)
+        return
+
+    colored_print(f"📝 Editing file: {filename}", Colors.BRIGHT_CYAN)
+    colored_print(f"🤖 Using prompt: {prompt}", Colors.BRIGHT_MAGENTA)
+    
+    # Create the full prompt for Ollama
+    full_prompt = f"""Please edit the following file based on this instruction: {prompt}
+
+Current file content:
+```
+{current_content}
+```
+
+Please provide the complete updated file content. Only return the code, no explanations or markdown formatting."""
+
+    colored_print("⏳ Processing with Ollama...", Colors.YELLOW)
+    result = subprocess.run([OLLAMA_CMD, "run", DEFAULT_MODEL, full_prompt], capture_output=True, text=True)
+
+    if result.returncode != 0:
+        colored_print(f"⚠️ Ollama error: {result.stderr or 'Unknown error'}", Colors.RED)
+        return
+
+    new_content = result.stdout.strip()
+    
+    # Show the changes
+    colored_print(f"\n✅ Ollama suggests the following changes for {filename}:", Colors.BRIGHT_GREEN)
+    colored_print("─" * 60, Colors.DIM)
+    print(new_content)
+    colored_print("─" * 60, Colors.DIM)
+    
+    # Ask for confirmation
+    colored_print("\n💾 Apply these changes to the file? (y/N): ", Colors.BRIGHT_YELLOW, end="")
+    confirm = input().lower().strip()
+    
+    if confirm == "y":
+        try:
+            # Create backup
+            backup_filename = f"{filename}.backup"
+            with open(backup_filename, 'w', encoding='utf-8') as backup_file:
+                backup_file.write(current_content)
+            colored_print(f"📋 Backup created: {backup_filename}", Colors.CYAN)
+            
+            # Write new content
+            with open(filename, 'w', encoding='utf-8') as file:
+                file.write(new_content)
+            colored_print(f"✅ Successfully updated {filename}", Colors.GREEN)
+        except Exception as e:
+            colored_print(f"❌ Error writing to file: {e}", Colors.RED)
+    else:
+        colored_print("🚫 Changes discarded.", Colors.YELLOW)
 
 def ask_ollama(prompt):
     colored_print(f"🤖 Asking Ollama: {prompt}", Colors.BRIGHT_MAGENTA)
@@ -144,10 +208,14 @@ def extract_commands(response_text):
 def show_help():
     colored_print("\n🤖 Smart-Agent Shell Help", Colors.BRIGHT_CYAN)
     colored_print("=" * 50, Colors.BRIGHT_CYAN)
-    colored_print("ollama <prompt>     → Ask Ollama AI", Colors.BRIGHT_MAGENTA)
-    colored_print("run <cmd>           → Execute a shell command", Colors.BRIGHT_GREEN)
-    colored_print("help                → Show this help", Colors.BRIGHT_CYAN)
-    colored_print("exit / quit         → Exit shell", Colors.BRIGHT_RED)
+    colored_print("ollama <prompt>                → Ask Ollama AI", Colors.BRIGHT_MAGENTA)
+    colored_print("ollama edit <file> 'prompt'    → Edit file with Ollama", Colors.BRIGHT_MAGENTA)
+    colored_print("run <cmd>                      → Execute a shell command", Colors.BRIGHT_GREEN)
+    colored_print("help                           → Show this help", Colors.BRIGHT_CYAN)
+    colored_print("exit / quit                    → Exit shell", Colors.BRIGHT_RED)
+    colored_print("\n💡 Examples:", Colors.BRIGHT_WHITE)
+    colored_print("  ollama edit app.py 'add error handling'", Colors.CYAN)
+    colored_print("  ollama edit README.md 'make it more professional'", Colors.CYAN)
 
 # === Main loop ===
 def main():
@@ -178,9 +246,16 @@ def main():
                 os.system("clear" if os.name == "posix" else "cls")
             elif cmd == "ollama":
                 if args:
-                    ask_ollama(" ".join(args))
+                    # Check if this is an edit command: ollama edit <filename> 'prompt'
+                    if len(args) >= 3 and args[0] == "edit":
+                        filename = args[1]
+                        # Join the rest as the prompt (remove quotes if present)
+                        prompt = " ".join(args[2:]).strip("'\"")
+                        edit_file_with_ollama(filename, prompt)
+                    else:
+                        ask_ollama(" ".join(args))
                 else:
-                    colored_print("Usage: ollama <prompt>", Colors.YELLOW)
+                    colored_print("Usage: ollama <prompt> OR ollama edit <filename> 'prompt'", Colors.YELLOW)
             elif cmd == "run":
                 if args:
                     run_shell_command(" ".join(args))
