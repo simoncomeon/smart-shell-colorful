@@ -181,27 +181,73 @@ def ask_ollama(prompt):
 def extract_commands(response_text):
     """
     Detect commands from Ollama output that look like shell commands.
-    Example: lines starting with $, `bash`, or `git ...`, `npm ...`, etc.
+    Handles both plain commands and commands in markdown code blocks.
     """
     commands = []
     lines = response_text.splitlines()
-    command_patterns = [
-        r'^\s*\$?\s*(git\s.+)',
-        r'^\s*\$?\s*(npm\s.+)',
-        r'^\s*\$?\s*(npx\s.+)',
-        r'^\s*\$?\s*(docker\s.+)',
-        r'^\s*\$?\s*(bash\s.+)',
-        r'^\s*\$?\s*(ls\s.+)',
-        r'^\s*\$?\s*(python\s.+)',
-        r'^\s*\$?\s*(cd\s.+)',
+    in_code_block = False
+    code_block_type = None
+    
+    # Common shell commands to detect
+    shell_commands = [
+        'ls', 'cd', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'cat', 'echo', 'pwd',
+        'chmod', 'chown', 'find', 'grep', 'sed', 'awk', 'sort', 'uniq', 'head', 'tail',
+        'git', 'npm', 'npx', 'pip', 'python', 'python3', 'node', 'docker', 'curl', 'wget',
+        'nano', 'vim', 'vi', 'emacs', 'less', 'more', 'which', 'whereis', 'file'
     ]
+    
     for line in lines:
+        stripped_line = line.strip()
+        
+        # Check for code block start/end
+        if stripped_line.startswith('```'):
+            if not in_code_block:
+                in_code_block = True
+                code_block_type = stripped_line[3:].strip().lower()
+            else:
+                in_code_block = False
+                code_block_type = None
+            continue
+        
+        # Skip empty lines
+        if not stripped_line:
+            continue
+            
+        # Skip non-shell code blocks
+        if in_code_block and code_block_type and code_block_type not in ['bash', 'sh', 'shell', '']:
+            continue
+            
+        # Pattern matching for commands - more comprehensive
+        command_patterns = [
+            # Commands with $ prefix (like $ mkdir folder)
+            r'^\s*\$\s*(.+)',
+            # Commands without prefix but starting with known commands
+            r'^\s*([a-zA-Z][a-zA-Z0-9_-]*(?:\s+.+)?)',
+        ]
+        
         for pattern in command_patterns:
-            match = re.match(pattern, line.strip())
+            match = re.match(pattern, stripped_line)
             if match:
-                cmd = match.group(1).strip()
-                if cmd not in commands:
-                    commands.append(cmd)
+                potential_cmd = match.group(1).strip()
+                
+                # Skip obviously non-command lines
+                if not potential_cmd or len(potential_cmd.split()) == 0:
+                    continue
+                    
+                # Check if it starts with a known shell command
+                first_word = potential_cmd.split()[0] if potential_cmd.split() else ''
+                
+                # More flexible matching - also accept paths and flags
+                if (first_word.lower() in shell_commands or 
+                    # Handle commands with paths like ./script.sh
+                    first_word.startswith('./') or first_word.startswith('/') or
+                    # Handle commands with flags like ls -la
+                    any(potential_cmd.lower().startswith(cmd + ' ') for cmd in shell_commands)):
+                    
+                    if potential_cmd not in commands:
+                        commands.append(potential_cmd)
+                    break
+    
     return commands
 
 # === Helpers ===
